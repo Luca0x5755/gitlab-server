@@ -60,8 +60,12 @@ _Avoid_: 註冊 token（舊版 registration token 流程已不用）
 _Avoid_: 映像檔（單指一個 image，而映像包是一整批）
 
 **GitLab 容器**:
-在【GitLab 伺服器】上以 `gitlab/gitlab-ce:<版本>-ce.0` 映像執行、名為 `gitlab` 的單一容器，取代 deb 安裝的 GitLab。內建 Nginx 與 PostgreSQL 都在容器內。
+在【GitLab 伺服器】上依 compose 檔以 `gitlab/gitlab-ce:<版本>-ce.0` 映像執行、名為 `gitlab` 的單一容器，取代 deb 安裝的 GitLab。內建 Nginx 與 PostgreSQL 都在容器內。
 _Avoid_: Docker 版本（會被讀成 Docker Engine 的版本）、GitLab 映像（那是映像，不是正在跑的容器）
+
+**compose 檔**:
+`docker.sh` 產生的 `/srv/gitlab/compose.yaml`，描述 GitLab 容器的映像版本、掛載目錄、埠與重啟政策，以 `docker compose`（v2 外掛）啟動。遷移與每一站升級都整份重生，手改會被覆寫。目前版本以執行中的容器為準，不以此檔為準。
+_Avoid_: docker-compose.yml（會被讀成舊版 v1 的 `docker-compose`）、compose 設定（易與 `gitlab.rb` 混淆）
 
 **掛載目錄**:
 GitLab 容器以 bind mount 掛入的三個宿主機目錄：`/etc/gitlab`、`/var/opt/gitlab`、`/var/log/gitlab`。路徑與 deb 安裝時相同，所以遷移時資料不搬動。
