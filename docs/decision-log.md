@@ -25,3 +25,5 @@
 - 2026-10-22 機外備份由使用者手動複製，腳本只列檔案與大小並要求輸入確認字串 — 內網機的目的地因環境而異，腳本不猜。
 - 2026-10-23 Docker 遷移 spec（ISSUE-001）隨佇列收斂刪除，promise 以測試中的 `PR-DKR-*` 註解為準；以下四項**尚未解決**，須在 Ubuntu 24.04 實機試跑後再決定，ADR 0001、0002 因此維持 `Proposed` — ①`apt purge gitlab-ce` 的 prerm／postrm 是否動到容器使用中的掛載目錄（若會，purge 改為停容器→purge→啟容器；`docker.sh` 的驗證步驟為此保留）；②UID 對齊、容器內 `gitlab-ctl backup-etc`、18.11 的 PostgreSQL 升級耗時與磁碟需求（決定 PR-DKR-14、21、23 的細節與警告門檻）；③`ufw` 擋不住 Docker 發佈的 80／443／2222，是否限制來源網段由使用者決定；④容器模式下 `backup.sh` 的還原項目未處理，需另立 spec。
 - 2026-11-30 GitLab 容器改由腳本產生的 compose 檔管理，取代 2026-10-22「用 `docker run`、不用 compose」— 見 ADR 0003。
+- 2026-12-01 `docker.sh` 只留 Docker 離線包的打包與安裝（加說明、排查），GitLab 映像包、遷移、移除舊 deb、逐站升級移到新選單腳本 `scripts/gitlab-container.sh` 並重排為連續編號；參數檔鍵名 `GLC_DOCKER_TAR` 與預設檔名 `docker-offline.tar.gz` 不變 — Docker 是 GitLab 容器與 Runner 共同的前置，不該和 GitLab 容器的生命週期綁在同一個選單；不叫 `container.sh`，以免與 Runner 的 job 容器混淆。
+- 2026-12-01 `runner.sh` 仍自帶 docker.io 的打包與安裝，暫不改為依賴 `docker.sh` — 兩者已共用 `common.sh` 的函式，沒有重複邏輯；改動會牽動 Runner 離線包內容與測試。若日後要讓 Docker 只有一個安裝入口，再另案處理。
