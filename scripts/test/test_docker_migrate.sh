@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC1090,SC1091,SC2016,SC2317,SC2034,SC2012
-# docker.sh 遷移流程（ISSUE-004）：接縫 A 純函式、接縫 B 階段函式（假 docker 等）、接縫 C 全流程。
+# gitlab-container.sh 遷移流程（ISSUE-004）：接縫 A 純函式、接縫 B 階段函式（假 docker 等）、接縫 C 全流程。
 # 期望值一律寫死字面值，不用被測程式重算。
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/helpers.sh"
-dkr="$here/../docker.sh"
-. "$dkr"
+glc="$here/../gitlab-container.sh"
+. "$glc"
 
 # ══ 接縫 A：純函式 ════════════════════════════════════════════════════════════
 
 # ── docker_compose_yaml：PR-DKR-15（ADR 0003）──
-exp_yaml='# 由 docker.sh 產生，遷移與每一站升級都會整份重寫；手改會被覆寫。
+exp_yaml='# 由 gitlab-container.sh 產生，遷移與每一站升級都會整份重寫；手改會被覆寫。
 name: gitlab
 services:
   gitlab:
@@ -31,7 +31,7 @@ assert_eq "$exp_yaml" "$(docker_compose_yaml gitlab/gitlab-ce:18.10.3-ce.0)" "co
 assert_not_contains "$(docker_compose_yaml gitlab/gitlab-ce:18.10.3-ce.0)" '"22:22"' "不發佈宿主機 22"
 assert_contains "$(GLC_STOP_TIMEOUT=600 docker_compose_yaml gitlab/gitlab-ce:18.10.3-ce.0)" "stop_grace_period: 600s" "停止逾時沿用 GLC_STOP_TIMEOUT"
 assert_nonzero "映像參照為空拒絕" docker_compose_yaml ""
-assert_nonzero "停止逾時非整數拒絕" env GLC_STOP_TIMEOUT=5m bash -c ". '$dkr'; docker_compose_yaml gitlab/gitlab-ce:18.10.3-ce.0"
+assert_nonzero "停止逾時非整數拒絕" env GLC_STOP_TIMEOUT=5m bash -c ". '$glc'; docker_compose_yaml gitlab/gitlab-ce:18.10.3-ce.0"
 
 # ── docker_migrate_rb_content：PR-DKR-12 ──
 rb="$T_TMP/gitlab.rb"
@@ -160,23 +160,24 @@ assert_eq "1" "$r" "deb 版本與 tag 不符：中止"
 assert_contains "$(cat "$SB/o.txt")" "18.7.6-ce.0" "版本不符訊息點名 deb 版本"
 
 setup_sandbox pre_noimg
-NO_IMAGE=1 bash -c ". '$dkr'; docker_deb_version() { echo $TAG; }; docker_preflight $TAG" >"$SB/o.txt" 2>&1 && r=0 || r=$?
+NO_IMAGE=1 bash -c ". '$glc'; docker_deb_version() { echo $TAG; }; docker_preflight $TAG" >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "1" "$r" "映像未載入：中止"
 assert_contains "$(cat "$SB/o.txt")" "載入" "映像未載入訊息指向載入映像包"
 
 setup_sandbox pre_cont
-HAS_CONTAINER=1 bash -c ". '$dkr'; docker_deb_version() { echo $TAG; }; docker_preflight $TAG" >"$SB/o.txt" 2>&1 && r=0 || r=$?
+HAS_CONTAINER=1 bash -c ". '$glc'; docker_deb_version() { echo $TAG; }; docker_preflight $TAG" >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "1" "$r" "已有名為 gitlab 的容器：中止"
 
 setup_sandbox pre_nodocker
 ( have_cmd() { [ "$1" != docker ]; }; docker_preflight "$TAG" ) >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "1" "$r" "Docker 未安裝：中止"
+assert_contains "$(cat "$SB/o.txt")" "docker.sh 選單 2" "訊息指向 docker.sh 安裝 Docker"
 
 setup_sandbox pre_nocompose
 ( export NO_COMPOSE=1; docker_preflight "$TAG" ) >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "1" "$r" "docker compose 不可用：中止"
 assert_contains "$(cat "$SB/o.txt")" "docker-compose-v2" "訊息點名缺少的套件"
-assert_contains "$(cat "$SB/o.txt")" "選單 3" "訊息指向重打 Docker 離線包"
+assert_contains "$(cat "$SB/o.txt")" "docker.sh 選單 1" "訊息指向 docker.sh 重打 Docker 離線包"
 
 setup_sandbox pre_nodir
 rmdir "$SB/data/git-data/repositories"
@@ -219,7 +220,7 @@ assert_eq "" "$(grep -E '^(gitlab-ctl|systemctl)' "$STUB_LOG" || true)" "未確�
 
 setup_sandbox bk_fail
 mk_backups
-bash -c ". '$dkr'; docker_run_backup() { return 3; }; echo '$GLC_OFFSITE_PHRASE' | docker_backup_stage" >"$SB/o.txt" 2>&1 && r=0 || r=$?
+bash -c ". '$glc'; docker_run_backup() { return 3; }; echo '$GLC_OFFSITE_PHRASE' | docker_backup_stage" >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "1" "$r" "備份失敗：中止"
 assert_contains "$(cat "$SB/o.txt")" "備份失敗" "備份失敗訊息"
 assert_not_contains "$(cat "$SB/o.txt")" "已複製到機外" "備份失敗時不進入機外確認"
@@ -291,7 +292,7 @@ setup_sandbox perm_fail
 ( export FAIL_RUN=1; docker_align_permissions "$ref" ) >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "1" "$r" "update-permissions 失敗：中止"
 assert_contains "$(cat "$SB/o.txt")" "權限" "訊息說明權限步驟"
-assert_eq "" "$(grep -E '(^|[;&|(])[[:space:]]*(sudo[[:space:]]+)?chown([[:space:]]|$)' "$dkr" || true)" "docker.sh 沒有執行 chown 指令（不得把宿主機目錄 chown 成 root:root）"
+assert_eq "" "$(grep -E '(^|[;&|(])[[:space:]]*(sudo[[:space:]]+)?chown([[:space:]]|$)' "$glc" || true)" "gitlab-container.sh 沒有執行 chown 指令（不得把宿主機目錄 chown 成 root:root）"
 
 # ── docker_start_container：PR-DKR-15 ──
 setup_sandbox run_ok
@@ -303,8 +304,8 @@ setup_sandbox run_fail
 ( export FAIL_RUN=1; docker_start_container "$ref" ) >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "1" "$r" "docker compose up 失敗：中止"
 assert_contains "$(cat "$SB/o.txt")" "compose.yaml" "失敗訊息點名 compose 檔"
-assert_not_contains "$(cat "$dkr")" "sshd_config" "docker.sh 不引用 sshd_config（宿主機 sshd 不被修改）"
-assert_status 1 "docker.sh 不再直接 docker run 啟動 GitLab 容器" grep -qE '^[^#]*docker run ' "$dkr"
+assert_not_contains "$(cat "$glc")" "sshd_config" "gitlab-container.sh 不引用 sshd_config（宿主機 sshd 不被修改）"
+assert_status 1 "gitlab-container.sh 不再直接 docker run 啟動 GitLab 容器" grep -qE '^[^#]*docker run ' "$glc"
 
 # ── docker_wait_healthy：PR-DKR-16 ──
 setup_sandbox hl_ok
@@ -344,7 +345,7 @@ assert_eq "1" "$r" "gitlab.rb 讀不到 external_url：失敗"
 # 把每個階段換成只記錄名稱的函式；FAIL_STAGE=<函式名> 使該階段 die。
 run_migrate() { # run_migrate <stdin 文字>  （輸出寫入 $SB/o.txt，回傳 docker_migrate 的結束碼）
     printf '%b' "$1" | bash -c "
-        . '$dkr'
+        . '$glc'
         stage() { echo \"\$1\" >>'$SB/order.log'; [ \"\${FAIL_STAGE:-}\" = \"\$1\" ] && die \"\$2失敗\"; return 0; }
         docker_preflight() { stage docker_preflight 前置檢查; }
         docker_backup_stage() { stage docker_backup_stage 備份; }
@@ -392,17 +393,17 @@ done
 menu="$(show_menu)"
 assert_contains "$(grep '遷移到 Docker' <<<"$menu")" "【GitLab 伺服器】" "選單有「遷移到 Docker」且標示【GitLab 伺服器】"
 setup_sandbox menu_dispatch
-out="$(bash -c ". '$dkr'; docker_migrate() { echo MIGRATE-CALLED; }; dispatch 5")"
-assert_eq "MIGRATE-CALLED" "$out" "選項 5 派發到 docker_migrate"
+out="$(bash -c ". '$glc'; docker_migrate() { echo MIGRATE-CALLED; }; dispatch 3")"
+assert_eq "MIGRATE-CALLED" "$out" "選項 3 派發到 docker_migrate"
 
 setup_sandbox menu_noserver
 rm -rf "$GITLAB_OPT_DIR"
-out="$(printf '5\nq\n' | bash "$dkr" 2>&1)" && r=0 || r=$?
+out="$(printf '3\nq\n' | bash "$glc" 2>&1)" && r=0 || r=$?
 assert_contains "$out" "找不到 GitLab" "不是 GitLab 伺服器：require_machine server 中止並說明"
 assert_not_contains "$(cat "$STUB_LOG")" "docker" "角色閘門先於任何 docker 動作"
 
 setup_sandbox menu_server
-out="$(printf '5\n\nq\n' | OPS_FAKE_UID=0 bash "$dkr" 2>&1)" && r=0 || r=$?
+out="$(printf '3\n\nq\n' | OPS_FAKE_UID=0 bash "$glc" 2>&1)" && r=0 || r=$?
 assert_not_contains "$out" "找不到 GitLab" "有 /opt/gitlab：通過角色閘門"
 assert_contains "$out" "前置檢查失敗" "接著進入前置檢查（沙箱 deb 版本讀不到而在此中止）"
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC1090,SC1091,SC2016,SC2317,SC2034
-# docker.sh 逐站升級（ISSUE-007，PR-DKR-20～25、31）：接縫 A 純函式、接縫 B 階段函式（假 docker）、接縫 C 選單。
+# gitlab-container.sh 逐站升級（ISSUE-007，PR-DKR-20～25、31）：接縫 A 純函式、接縫 B 階段函式（假 docker）、接縫 C 選單。
 # PR-DKR-22 每站重建容器、PR-DKR-25 全部完成後的 gitlab:check SANITIZE=true 與最終版本，見接縫 B 的 docker_upgrade_station／docker_upgrade。
 # PR-DKR-31 純函式（版本排序、tag 組合、compose 檔產生、管理區塊移除）的 bash 測試分布於 test_docker*.sh。
 # 期望值一律寫死字面值。
@@ -8,8 +8,8 @@
 # 沒有任何真實環境驗證。
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/helpers.sh"
-dkr="$here/../docker.sh"
-. "$dkr"
+glc="$here/../gitlab-container.sh"
+. "$glc"
 
 # ══ 接縫 A：純函式 ════════════════════════════════════════════════════════════
 
@@ -264,5 +264,5 @@ assert_not_contains "$(cat "$SB/o.txt")" "升級完成" "gitlab:check 失敗不�
 # ══ 接縫 C：選單 ══════════════════════════════════════════════════════════════
 menu="$(show_menu)"
 assert_contains "$(grep '逐站升級' <<<"$menu")" "【GitLab 伺服器】" "選單有「逐站升級」且標示【GitLab 伺服器】"
-out="$(bash -c ". '$dkr'; docker_upgrade() { echo UPGRADE-CALLED; }; dispatch 7")"
-assert_eq "UPGRADE-CALLED" "$out" "選項 7 派發到 docker_upgrade"
+out="$(bash -c ". '$glc'; docker_upgrade() { echo UPGRADE-CALLED; }; dispatch 5")"
+assert_eq "UPGRADE-CALLED" "$out" "選項 5 派發到 docker_upgrade"

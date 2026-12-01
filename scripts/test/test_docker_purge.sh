@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC1090,SC1091,SC2016,SC2317,SC2034,SC2012
-# docker.sh 移除舊 deb 套件（ISSUE-006）：接縫 A 純函式、接縫 B 階段函式（假 docker／apt）、接縫 C 選單。
+# gitlab-container.sh 移除舊 deb 套件（ISSUE-006）：接縫 A 純函式、接縫 B 階段函式（假 docker／apt）、接縫 C 選單。
 # 期望值一律寫死字面值，不用被測程式重算。
 # 未驗證：真實 `apt purge gitlab-ce` 對掛載目錄的影響（spec Open question 2）需 WSL／VM 實測，這裡只用假指令。
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/helpers.sh"
-dkr="$here/../docker.sh"
-. "$dkr"
+glc="$here/../gitlab-container.sh"
+. "$glc"
 
 # ══ 接縫 A：純函式 ════════════════════════════════════════════════════════════
 
@@ -188,5 +188,5 @@ assert_not_contains "$(cat "$STUB_LOG")" "apt" "deb 已不在：不呼叫 apt"
 # ══ 接縫 C：選單 ══════════════════════════════════════════════════════════════
 menu="$(show_menu)"
 assert_contains "$(grep '移除舊 deb 套件' <<<"$menu")" "【GitLab 伺服器】" "選單有「移除舊 deb 套件」且標示【GitLab 伺服器】"
-out="$(bash -c ". '$dkr'; docker_purge_deb() { echo PURGE-CALLED; }; dispatch 6")"
-assert_eq "PURGE-CALLED" "$out" "選項 6 派發到 docker_purge_deb"
+out="$(bash -c ". '$glc'; docker_purge_deb() { echo PURGE-CALLED; }; dispatch 4")"
+assert_eq "PURGE-CALLED" "$out" "選項 4 派發到 docker_purge_deb"

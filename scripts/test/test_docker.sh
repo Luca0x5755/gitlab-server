@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC1090,SC1091,SC2016,SC2317,SC2034,SC2012
-# docker.sh 的純函式（接縫 A）、動作函式（接縫 B，假 docker／apt）、選單行程（接縫 C）。
+# gitlab-container.sh 的純函式（接縫 A）、動作函式（接縫 B，假 docker／apt）、選單行程（接縫 C）。
 # 期望值一律寫死字面值，不用被測程式重算。
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/helpers.sh"
-dkr="$here/../docker.sh"
+glc="$here/../gitlab-container.sh"
 
 # source 取得函式：main 守門，source 時不啟動選單。
-. "$dkr"
+. "$glc"
 
 # ══ 接縫 A：純函式 ════════════════════════════════════════════════════════════
 
@@ -83,19 +83,19 @@ assert_contains "$(cat "$OPS_ENV_FILE")" "GLC_BUNDLE_TAR=$SB/out/gl.tar" "tar �
 assert_contains "$(cat "$STUB_LOG.dockerfile")" "localedef -i zh_TW -f UTF-8 zh_TW.UTF-8" "補 locale：Dockerfile 產生預設 zh_TW.UTF-8"
 
 setup_sandbox build_pullfail
-FAIL_PULL=18.11.13 bash -c ". '$dkr'; printf '%s\n%s\n' '18.10.3 18.11.13 19.2.9' '$SB/out/gl.tar' | docker_build_bundle" >"$SB/o.txt" 2>&1 && r=0 || r=$?
+FAIL_PULL=18.11.13 bash -c ". '$glc'; printf '%s\n%s\n' '18.10.3 18.11.13 19.2.9' '$SB/out/gl.tar' | docker_build_bundle" >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "1" "$r" "任一 pull 失敗：非 0"
 assert_eq "" "$(ls "$SB/out")" "任一 pull 失敗：不產生 tar、不留殘留"
 assert_not_contains "$(cat "$STUB_LOG")" "docker save" "任一 pull 失敗：不呼叫 docker save"
 assert_contains "$(cat "$SB/o.txt")" "18.11.13" "pull 失敗訊息點名版本"
 
 setup_sandbox build_savefail
-FAIL_SAVE=1 bash -c ". '$dkr'; printf '%s\n%s\n' '18.10.3' '$SB/out/gl.tar' | docker_build_bundle" >"$SB/o.txt" 2>&1 && r=0 || r=$?
+FAIL_SAVE=1 bash -c ". '$glc'; printf '%s\n%s\n' '18.10.3' '$SB/out/gl.tar' | docker_build_bundle" >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "1" "$r" "docker save 失敗：非 0"
 assert_eq "" "$(ls "$SB/out")" "docker save 失敗：不留半成品 tar"
 
 setup_sandbox build_localefail
-FAIL_BUILD=1 bash -c ". '$dkr'; printf '%s
+FAIL_BUILD=1 bash -c ". '$glc'; printf '%s
 %s
 ' '18.10.3' '$SB/out/gl.tar' | docker_build_bundle" >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "1" "$r" "補 locale 失敗：非 0"
@@ -103,7 +103,7 @@ assert_eq "" "$(ls "$SB/out")" "補 locale 失敗：不產生 tar"
 assert_not_contains "$(cat "$STUB_LOG")" "docker save" "補 locale 失敗：不呼叫 docker save"
 
 setup_sandbox build_badlist
-printf '%s\n%s\n%s\n' "18.10.3 abc" "18.11.13" "$SB/out/gl.tar" | bash -c ". '$dkr'; docker_build_bundle" >"$SB/o.txt" 2>&1 && r=0 || r=$?
+printf '%s\n%s\n%s\n' "18.10.3 abc" "18.11.13" "$SB/out/gl.tar" | bash -c ". '$glc'; docker_build_bundle" >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "0" "$r" "版本清單非法：重問，改用合法答案後成功"
 assert_eq "docker pull gitlab/gitlab-ce:18.11.13-ce.0" "$(grep '^docker pull' "$STUB_LOG")" "版本清單非法：非法那一批一個都不拉"
 assert_contains "$(cat "$OPS_ENV_FILE")" "GLC_VERSIONS=18.11.13" "只有合法的清單才存入參數檔"
@@ -127,7 +127,7 @@ assert_eq "1" "$r" "載入：缺 docker 即中止"
 assert_contains "$out" "缺少指令 docker" "載入：缺 docker 時點名指令"
 assert_contains "$out" "【GitLab 伺服器】" "載入：缺 docker 時說明角色"
 unset -f have_cmd
-. "$dkr"
+. "$glc"
 . "$here/../lib/common.sh"
 
 setup_sandbox load_nonroot
@@ -153,17 +153,17 @@ assert_contains "$out" "$SB/none.tar" "檔案不存在：訊息點名路徑"
 
 # ══ 接縫 C：選單行程 ══════════════════════════════════════════════════════════
 
-assert_status 2 "帶任何參數即拒絕" bash "$dkr" foo
-assert_status 2 "帶空字串參數也拒絕" bash "$dkr" ""
-out="$(printf 'q\n' | bash "$dkr" 2>&1)" && r=0 || r=$?
+assert_status 2 "帶任何參數即拒絕" bash "$glc" foo
+assert_status 2 "帶空字串參數也拒絕" bash "$glc" ""
+out="$(printf 'q\n' | bash "$glc" 2>&1)" && r=0 || r=$?
 assert_eq "0" "$r" "選單輸入 q：結束碼 0"
 assert_contains "$out" "打包 GitLab 映像包" "選單有打包項目"
 assert_contains "$out" "載入 GitLab 映像包" "選單有載入項目"
 assert_contains "$out" "【有網路的電腦】" "選單標示【有網路的電腦】"
 assert_contains "$out" "【GitLab 伺服器】" "選單標示【GitLab 伺服器】"
-out="$(bash -c ". '$dkr'" 2>&1)"
+out="$(bash -c ". '$glc'" 2>&1)"
 assert_eq "" "$out" "source 本檔頂層不產生輸出"
-assert_status 0 "menu_loop、show_menu、dispatch 皆有定義" bash -c ". '$dkr'; declare -F menu_loop show_menu dispatch"
+assert_status 0 "menu_loop、show_menu、dispatch 皆有定義" bash -c ". '$glc'; declare -F menu_loop show_menu dispatch"
 menu="$(show_menu)"
 assert_contains "$(grep '打包 GitLab 映像包' <<<"$menu")" "【有網路的電腦】" "打包那一行標示【有網路的電腦】"
 assert_contains "$(grep '載入 GitLab 映像包' <<<"$menu")" "【GitLab 伺服器】" "載入那一行標示【GitLab 伺服器】"

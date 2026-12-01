@@ -204,7 +204,7 @@ menu_loop() {
 }
 
 
-# 背景遷移輪詢共用（upgrade.sh 與 docker.sh）：
+# 背景遷移輪詢共用（upgrade.sh 與 gitlab-container.sh）：
 # 取出 `gitlab-rails runner` 輸出（stdin）中最後一個純數字行（前面可能有警告訊息）。
 # 找不到回非 0。
 parse_queued_count() {

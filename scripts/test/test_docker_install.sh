@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC1090,SC1091,SC2016,SC2317,SC2034,SC2012
-# Docker 離線安裝共用函式（common.sh）與 docker.sh 的兩個選單動作。
+# Docker 離線安裝共用函式（common.sh）與 docker.sh 的選單動作（打包、安裝）。
 # 真實 apt／dpkg／systemd 不在此驗證；以 PATH 上的假指令觀察呼叫。
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/helpers.sh"
@@ -153,18 +153,25 @@ menu="$(show_menu)"
 assert_contains "$(grep '打包 Docker 離線包' <<<"$menu")" "【有網路的電腦】" "打包 Docker 離線包標【有網路的電腦】"
 assert_contains "$(grep '安裝 Docker' <<<"$menu")" "【GitLab 伺服器】" "安裝 Docker 標【GitLab 伺服器】"
 assert_not_contains "$menu" "尚未實作" "選單不再有佔位項目"
+# docker.sh 只做 Docker 本身：打包、安裝，加說明與排查（decision-log 2026-12-01）
+assert_eq "=== Docker（離線安裝）===
+  1) 打包 Docker 離線包                【有網路的電腦】
+  2) 安裝 Docker（含啟用服務）          【GitLab 伺服器】
+  3) 說明
+  4) 常見問題排查
+  q) 離開" "$menu" "docker.sh 選單只有 Docker 打包、安裝、說明、排查"
 # dispatch 經選單行程驗證：看下游效果，不覆寫函式
-setup menu_3
+setup menu_1
 printf 'GLC_DOCKER_TAR=%s\n' "$SB/m.tar.gz" >"$OPS_ENV_FILE"
-printf '3\n\nq\n' | bash "$dkr" >"$SB/o" 2>&1
-assert_contains "$(cat "$STUB_LOG")" "apt-get download" "選單 3：下載 deb"
-assert_contains "$(cat "$STUB_LOG")" "docker.io docker-compose-v2" "選單 3：一併解析 docker-compose-v2（ADR 0003）"
+printf '1\n\nq\n' | bash "$dkr" >"$SB/o" 2>&1
+assert_contains "$(cat "$STUB_LOG")" "apt-get download" "選單 1：下載 deb"
+assert_contains "$(cat "$STUB_LOG")" "docker.io docker-compose-v2" "選單 1：一併解析 docker-compose-v2（ADR 0003）"
 assert_status 1 "runner.sh 不帶 docker-compose-v2" grep -q 'docker-compose-v2' "$rnr"
-assert_status 0 "選單 3：產生離線包" test -f "$SB/m.tar.gz"
-inst_setup menu_4
-printf '4\n\nyes\nq\n' | bash "$dkr" >"$SB/o" 2>&1
-assert_contains "$(cat "$STUB_LOG")" "dpkg -i" "選單 4：dpkg -i"
-assert_contains "$(cat "$STUB_LOG")" "systemctl enable --now docker" "選單 4：啟用 docker 服務"
+assert_status 0 "選單 1：產生離線包" test -f "$SB/m.tar.gz"
+inst_setup menu_2
+printf '2\n\nyes\nq\n' | bash "$dkr" >"$SB/o" 2>&1
+assert_contains "$(cat "$STUB_LOG")" "dpkg -i" "選單 2：dpkg -i"
+assert_contains "$(cat "$STUB_LOG")" "systemctl enable --now docker" "選單 2：啟用 docker 服務"
 
 # ── install_debs_in ──
 setup ii_ok
