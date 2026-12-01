@@ -44,6 +44,14 @@ docker_download_debs "$SB/debs" >/dev/null 2>&1 && r=0 || r=$?
 assert_eq 0 "$r" "下載成功：結束碼 0"
 assert_eq "docker.io_1.0_amd64.deb runc_1.0_amd64.deb " "$(cd "$SB/debs" && ls | tr '\n' ' ')" "只下載實體套件（丟棄虛擬與其他架構）"
 
+assert_contains "$(cat "$STUB_LOG")" "--no-enhances docker.io" "預設只解析 docker.io"
+assert_not_contains "$(cat "$STUB_LOG")" "docker-compose-v2" "預設不帶 compose"
+
+setup dl_extra
+docker_download_debs "$SB/debs" docker-compose-v2 >/dev/null 2>&1 && r=0 || r=$?
+assert_eq 0 "$r" "帶額外套件：結束碼 0"
+assert_contains "$(cat "$STUB_LOG")" "--no-enhances docker.io docker-compose-v2" "額外套件與 docker.io 一起解析相依"
+
 setup dl_fail
 FAIL_GET=1 docker_download_debs "$SB/debs" >/dev/null 2>&1 && r=0 || r=$?
 assert_eq 1 "$r" "apt-get download 失敗：回非 0"
@@ -150,6 +158,8 @@ setup menu_3
 printf 'GLC_DOCKER_TAR=%s\n' "$SB/m.tar.gz" >"$OPS_ENV_FILE"
 printf '3\n\nq\n' | bash "$dkr" >"$SB/o" 2>&1
 assert_contains "$(cat "$STUB_LOG")" "apt-get download" "選單 3：下載 deb"
+assert_contains "$(cat "$STUB_LOG")" "docker.io docker-compose-v2" "選單 3：一併解析 docker-compose-v2（ADR 0003）"
+assert_status 1 "runner.sh 不帶 docker-compose-v2" grep -q 'docker-compose-v2' "$rnr"
 assert_status 0 "選單 3：產生離線包" test -f "$SB/m.tar.gz"
 inst_setup menu_4
 printf '4\n\nyes\nq\n' | bash "$dkr" >"$SB/o" 2>&1

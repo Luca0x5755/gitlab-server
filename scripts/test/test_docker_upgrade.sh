@@ -2,7 +2,7 @@
 # shellcheck disable=SC1090,SC1091,SC2016,SC2317,SC2034
 # docker.sh 逐站升級（ISSUE-007，PR-DKR-20～25、31）：接縫 A 純函式、接縫 B 階段函式（假 docker）、接縫 C 選單。
 # PR-DKR-22 每站重建容器、PR-DKR-25 全部完成後的 gitlab:check SANITIZE=true 與最終版本，見接縫 B 的 docker_upgrade_station／docker_upgrade。
-# PR-DKR-31 純函式（版本排序、tag 組合、docker run 參數組裝、管理區塊移除）的 bash 測試分布於 test_docker*.sh。
+# PR-DKR-31 純函式（版本排序、tag 組合、compose 檔產生、管理區塊移除）的 bash 測試分布於 test_docker*.sh。
 # 期望值一律寫死字面值。
 # 未驗證：真實 docker 升級（含 18.11 的 PostgreSQL 自動升級）無法無人值守，這裡只用假指令，
 # 沒有任何真實環境驗證。
@@ -59,9 +59,10 @@ assert_status 1 "沒有數字行" bash -c ". '$here/../lib/common.sh'; echo noth
 # ══ 接縫 B：階段函式（PATH 放假 docker；不跑真實升級）═══════════════════════════
 
 # 假指令行為由環境變數注入：
-#   CUR_TAG=<tag> 初始容器版本（docker run 後會改成新 tag）；LOADED="<tag…>" docker images 的輸出；
+#   CUR_TAG=<tag> 初始容器版本（compose up 後改成 compose 檔裡的 tag）；LOADED="<tag…>" docker images 的輸出；
 #   HEALTH_OUT 容器 State／Health（預設 "running healthy"）；QUEUED_OUT 背景遷移查詢的輸出（預設 0）；
-#   RAKE_RC gitlab:check 結束碼；RUN_RC docker run 結束碼。
+#   RAKE_RC gitlab:check 結束碼；RUN_RC docker compose up 結束碼。
+# compose up 時另記一行「COMPOSE_UP <當下 compose 檔的 image>」，用來觀察重建時檔案裡是哪一版。
 # 備份用覆寫 docker_run_backup（BACKUP_RC 控制結束碼），並記進 STUB_LOG。
 setup_sandbox() { # setup_sandbox <名稱>
     SB="$T_TMP/$1"
@@ -70,7 +71,7 @@ setup_sandbox() { # setup_sandbox <名稱>
     echo cfg >"$SB/mnt/etc/gitlab.rb"
     echo x >"$SB/mnt/var/data"
     export HOME="$SB" STUB_LOG="$SB/stub.log" OPS_ENV_FILE="$SB/ops.env" OPS_FAKE_UID=0
-    export GLC_MOUNT_DIRS="$SB/mnt/etc $SB/mnt/var $SB/mnt/log" GLC_DATA_DIR="$SB/mnt/var"
+    export GLC_MOUNT_DIRS="$SB/mnt/etc $SB/mnt/var $SB/mnt/log" GLC_DATA_DIR="$SB/mnt/var" GLC_COMPOSE_DIR="$SB/compose"
     export GLC_HEALTH_INTERVAL=0 GLC_HEALTH_MAX=2 UPG_POLL_INTERVAL=0 UPG_POLL_MAX=2
     : >"$STUB_LOG"
     unset HEALTH_OUT QUEUED_OUT RAKE_RC RUN_RC BACKUP_RC
@@ -87,7 +88,11 @@ case "$1" in
             *) echo "${HEALTH_OUT:-running healthy}" ;;
         esac; exit 0 ;;
     images) printf "%s\n" $LOADED; exit 0 ;;
-    run) [ "${RUN_RC:-0}" = 0 ] && eval "echo \"\${$#}\"" | sed "s#gitlab/gitlab-ce:##" >"$SB_CUR"; exit "${RUN_RC:-0}" ;;
+    compose)
+        img="$(sed -n "s/^ *image: //p" "$GLC_COMPOSE_DIR/compose.yaml")"
+        echo "COMPOSE_UP $img" >>"$STUB_LOG"
+        [ "${RUN_RC:-0}" = 0 ] && echo "${img#gitlab/gitlab-ce:}" >"$SB_CUR"
+        exit "${RUN_RC:-0}" ;;
     exec)
         case "$*" in
             *runner*) printf "%b\n" "${QUEUED_OUT:-0}" ;;
@@ -123,11 +128,13 @@ setup_sandbox st_ok
 ( docker_upgrade_station 18.11.13-ce.0 ) >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "0" "$r" "一站成功"
 L="$(log)"
-assert_contains "$L" "docker stop" "停止舊容器"
-assert_contains "$L" "docker rm gitlab" "移除舊容器"
-assert_contains "$L" "docker run -d --name gitlab --restart always --shm-size 256m -p 80:80 -p 443:443 -p 2222:22 -v $SB/mnt/etc:$SB/mnt/etc -v $SB/mnt/var:$SB/mnt/var -v $SB/mnt/log:$SB/mnt/log gitlab/gitlab-ce:18.11.13-ce.0" "以新 tag 與同一組參數重建"
-b="$(nth BACKUP)"; s="$(nth 'docker stop')"; m="$(nth 'docker rm')"; u="$(nth 'docker run')"; q="$(nth 'gitlab-rails runner')"
-assert_eq "1" "$([ "$b" -lt "$s" ] && [ "$s" -lt "$m" ] && [ "$m" -lt "$u" ] && [ "$u" -lt "$q" ] && echo 1)" "順序：備份 → stop → rm → run → 等背景遷移"
+assert_contains "$L" "docker compose -f $SB/compose/compose.yaml up -d" "以 compose 檔重建容器"
+assert_contains "$L" "COMPOSE_UP gitlab/gitlab-ce:18.11.13-ce.0" "重建時 compose 檔已是新 tag"
+assert_contains "$(cat "$SB/compose/compose.yaml")" "      - $SB/mnt/var:$SB/mnt/var" "compose 檔沿用同一組掛載目錄"
+assert_not_contains "$L" "docker stop" "不自行 docker stop（由 compose 依 stop_grace_period 停止）"
+assert_not_contains "$L" "docker rm" "不自行 docker rm"
+b="$(nth BACKUP)"; u="$(nth 'COMPOSE_UP')"; q="$(nth 'gitlab-rails runner')"
+assert_eq "1" "$([ "$b" -lt "$u" ] && [ "$u" -lt "$q" ] && echo 1)" "順序：備份 → compose up → 等背景遷移"
 assert_eq "cfg" "$(cat "$SB/mnt/etc/gitlab.rb")" "掛載目錄內容未被動到"
 assert_not_contains "$L" "rm -rf" "不刪任何目錄"
 assert_not_contains "$L" "volume" "不動 volume"
@@ -135,14 +142,14 @@ assert_not_contains "$L" "volume" "不動 volume"
 setup_sandbox st_backup_fail
 ( export BACKUP_RC=1; docker_upgrade_station 18.11.13-ce.0 ) >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "1" "$r" "備份失敗：中止"
-assert_not_contains "$(log)" "docker stop" "備份失敗：不停舊容器"
-assert_not_contains "$(log)" "docker rm" "備份失敗：不移除舊容器"
+assert_not_contains "$(log)" "compose" "備份失敗：不重建容器"
+assert_eq "" "$(ls -A "$SB/compose" 2>/dev/null)" "備份失敗：不寫 compose 檔"
 assert_contains "$(cat "$SB/o.txt")" "備份" "訊息說明是備份失敗"
 
 setup_sandbox st_run_fail
 ( export RUN_RC=1; docker_upgrade_station 18.11.13-ce.0 ) >"$SB/o.txt" 2>&1 && r=0 || r=$?
-assert_eq "1" "$r" "docker run 失敗：中止"
-assert_not_contains "$(log)" "gitlab-rails runner" "docker run 失敗：不進入等背景遷移"
+assert_eq "1" "$r" "compose up 失敗：中止"
+assert_not_contains "$(log)" "gitlab-rails runner" "compose up 失敗：不進入等背景遷移"
 
 setup_sandbox st_unhealthy
 ( export HEALTH_OUT="running unhealthy"; docker_upgrade_station 18.11.13-ce.0 ) >"$SB/o.txt" 2>&1 && r=0 || r=$?
@@ -167,12 +174,12 @@ run_up "yes\nyes\n" && r=0 || r=$?
 O="$(cat "$SB/o.txt")"
 assert_eq "0" "$r" "全程成功：0"
 L="$(log)"
-assert_eq "3" "$(grep -c '^docker run' "$STUB_LOG")" "從 18.10.3 起共升三站"
+assert_eq "3" "$(grep -c '^COMPOSE_UP' "$STUB_LOG")" "從 18.10.3 起共升三站"
 assert_eq "3" "$(grep -c '^BACKUP' "$STUB_LOG")" "每一站升級前都備份"
 assert_contains "$L" "gitlab/gitlab-ce:18.11.13-ce.0" "升到 18.11.13"
 assert_contains "$L" "gitlab/gitlab-ce:19.2.9-ce.0" "升到 19.2.9"
 assert_contains "$L" "gitlab/gitlab-ce:19.5.1-ce.0" "升到 19.5.1"
-assert_not_contains "$L" "gitlab/gitlab-ce:18.10.3-ce.0" "不重裝目前版本"
+assert_not_contains "$L" "COMPOSE_UP gitlab/gitlab-ce:18.10.3-ce.0" "不重裝目前版本"
 a="$(nth 'gitlab-ce:18.11.13')"; b2="$(nth 'gitlab-ce:19.2.9')"; c="$(nth 'gitlab-ce:19.5.1')"
 assert_eq "1" "$([ "$a" -lt "$b2" ] && [ "$b2" -lt "$c" ] && echo 1)" "站的順序由小到大"
 assert_contains "$L" "docker exec gitlab gitlab-rake gitlab:check SANITIZE=true" "全部完成後跑 gitlab:check SANITIZE=true"
@@ -189,7 +196,7 @@ for inp in "" "no\n" ; do
     run_up "$inp" && r=0 || r=$?
     assert_eq "0" "$r" "開跑前未輸入 yes（[$inp]）：取消、結束 0"
     assert_not_contains "$(log)" "BACKUP" "未輸入 yes：不備份"
-    assert_not_contains "$(log)" "docker stop" "未輸入 yes：不動容器"
+    assert_not_contains "$(log)" "compose" "未輸入 yes：不動容器"
 done
 assert_contains "$(cat "$SB/o.txt")" "18.11.13-ce.0" "開跑前印出版本順序"
 
@@ -198,7 +205,7 @@ setup_sandbox up_pg_no
 export LOADED="$ALL"
 run_up "yes\nno\n" && r=0 || r=$?
 assert_eq "0" "$r" "PostgreSQL 警告回答非 yes：取消"
-assert_not_contains "$(log)" "docker stop" "PostgreSQL 警告被拒：不動容器"
+assert_not_contains "$(log)" "compose" "PostgreSQL 警告被拒：不動容器"
 assert_not_contains "$(log)" "BACKUP" "PostgreSQL 警告被拒：不備份"
 
 # 不高於目前版本者略過並說明；已在 18.11 以上不再提示 PostgreSQL
@@ -208,7 +215,7 @@ echo 19.2.9-ce.0 >"$SB_CUR"
 run_up "yes\n" && r=0 || r=$?
 O="$(cat "$SB/o.txt")"
 assert_eq "0" "$r" "目前 19.2.9：只升 19.5.1"
-assert_eq "1" "$(grep -c '^docker run' "$STUB_LOG")" "只升一站"
+assert_eq "1" "$(grep -c '^COMPOSE_UP' "$STUB_LOG")" "只升一站"
 assert_contains "$O" "略過 18.11.13-ce.0" "已載入但不高於目前版本者略過並說明"
 assert_not_contains "$O" "PostgreSQL" "不經過 18.11 站：不提示"
 
@@ -218,7 +225,7 @@ echo 19.5.1-ce.0 >"$SB_CUR"
 run_up "yes\n" && r=0 || r=$?
 assert_eq "0" "$r" "已是最新：結束 0"
 assert_contains "$(cat "$SB/o.txt")" "沒有" "說明沒有可升的映像"
-assert_not_contains "$(log)" "docker stop" "已是最新：不動容器"
+assert_not_contains "$(log)" "compose" "已是最新：不動容器"
 assert_contains "$(log)" "gitlab:check SANITIZE=true" "已是最新：仍補跑最終檢查（接續上次中斷的最後一站）"
 
 # 最後一站中斷後重跑：沒有更高的映像，但目前容器的背景遷移未歸零，不可宣稱完成
@@ -234,8 +241,8 @@ assert_not_contains "$(cat "$SB/o.txt")" "升級完成" "背景遷移未歸零�
 setup_sandbox up_fail
 export LOADED="$ALL" RUN_RC=1
 run_up "yes\nyes\n" && r=0 || r=$?
-assert_eq "1" "$r" "第一站 docker run 失敗：整體失敗"
-assert_eq "1" "$(grep -c '^docker run' "$STUB_LOG")" "失敗後不再升下一站"
+assert_eq "1" "$r" "第一站 compose up 失敗：整體失敗"
+assert_eq "1" "$(grep -c '^COMPOSE_UP' "$STUB_LOG")" "失敗後不再升下一站"
 assert_not_contains "$(log)" "gitlab:check" "失敗後不跑 gitlab:check"
 
 # 中斷後重跑：目前容器（上次升到的站）的背景遷移還沒歸零，不可直接進下一站
@@ -245,7 +252,7 @@ echo 18.11.13-ce.0 >"$SB_CUR"
 run_up "yes\nyes\n" && r=0 || r=$?
 assert_eq "1" "$r" "目前容器背景遷移未歸零：失敗"
 assert_not_contains "$(log)" "BACKUP" "背景遷移未歸零：不備份"
-assert_not_contains "$(log)" "docker stop" "背景遷移未歸零：不動容器"
+assert_not_contains "$(log)" "compose" "背景遷移未歸零：不動容器"
 assert_contains "$(cat "$SB/o.txt")" "sidekiq" "指向 sidekiq 日誌"
 
 setup_sandbox up_check_fail

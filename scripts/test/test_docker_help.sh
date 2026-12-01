@@ -28,6 +28,13 @@ done
 for k in "update-permissions" "docker restart gitlab" "docker logs gitlab" "stat: missing operand" "磁碟空間" "不可逆" "機外備份" "尚未在實機試跑"; do
     assert_contains "$fix" "$k" "排查含：$k"
 done
+for k in "/srv/gitlab/compose.yaml" "GLC_COMPOSE_DIR" "手改會被覆寫" "docker-compose-v2"; do
+    assert_contains "$help" "$k" "說明含：$k（ADR 0003）"
+done
+assert_contains "$fix" "docker compose -f /srv/gitlab/compose.yaml" "排查以 compose 檔操作容器"
+for k in "docker run" "docker stop" "docker rm"; do
+    assert_not_contains "$help$fix" "$k" "說明與排查不再教 $k（容器由 compose 檔管理）"
+done
 for k in "已驗證" "已實測" "Docker 版本" "volume" "升級包"; do
     assert_not_contains "$help$fix" "$k" "說明與排查不含：$k"
 done
