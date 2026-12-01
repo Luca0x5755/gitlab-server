@@ -9,38 +9,29 @@ dkr="$here/../docker.sh"
 
 # ══ 接縫 A：純函式 ════════════════════════════════════════════════════════════
 
-# ── docker_run_args：PR-DKR-15 ──
-exp_args='-d
---name
-gitlab
---restart
-always
---shm-size
-256m
--p
-80:80
--p
-443:443
--p
-2222:22
--v
-/etc/gitlab:/etc/gitlab
--v
-/var/opt/gitlab:/var/opt/gitlab
--v
-/var/log/gitlab:/var/log/gitlab
-gitlab/gitlab-ce:18.10.3-ce.0'
-assert_eq "$exp_args" "$(docker_run_args gitlab/gitlab-ce:18.10.3-ce.0)" "docker run 參數：名稱、重啟、shm、三個埠、三個掛載、映像"
-assert_not_contains $'
-'"$(docker_run_args gitlab/gitlab-ce:18.10.3-ce.0)" $'
-'"22:22" "不發佈宿主機 22"
-assert_nonzero "映像參照為空拒絕" docker_run_args ""
-assert_eq "-v
-/etc/gitlab:/etc/gitlab
--v
-/var/opt/gitlab:/var/opt/gitlab
--v
-/var/log/gitlab:/var/log/gitlab" "$(docker_mount_args)" "三個掛載目錄，宿主機與容器路徑相同"
+# ── docker_compose_yaml：PR-DKR-15（ADR 0003）──
+exp_yaml='# 由 docker.sh 產生，遷移與每一站升級都會整份重寫；手改會被覆寫。
+name: gitlab
+services:
+  gitlab:
+    image: gitlab/gitlab-ce:18.10.3-ce.0
+    container_name: gitlab
+    restart: always
+    shm_size: 256m
+    stop_grace_period: 300s
+    ports:
+      - "80:80"
+      - "443:443"
+      - "2222:22"
+    volumes:
+      - /etc/gitlab:/etc/gitlab
+      - /var/opt/gitlab:/var/opt/gitlab
+      - /var/log/gitlab:/var/log/gitlab'
+assert_eq "$exp_yaml" "$(docker_compose_yaml gitlab/gitlab-ce:18.10.3-ce.0)" "compose 檔：專案名、容器名、映像、重啟、shm、停止逾時、三個埠、三個掛載目錄"
+assert_not_contains "$(docker_compose_yaml gitlab/gitlab-ce:18.10.3-ce.0)" '"22:22"' "不發佈宿主機 22"
+assert_contains "$(GLC_STOP_TIMEOUT=600 docker_compose_yaml gitlab/gitlab-ce:18.10.3-ce.0)" "stop_grace_period: 600s" "停止逾時沿用 GLC_STOP_TIMEOUT"
+assert_nonzero "映像參照為空拒絕" docker_compose_yaml ""
+assert_nonzero "停止逾時非整數拒絕" env GLC_STOP_TIMEOUT=5m bash -c ". '$dkr'; docker_compose_yaml gitlab/gitlab-ce:18.10.3-ce.0"
 
 # ── docker_migrate_rb_content：PR-DKR-12 ──
 rb="$T_TMP/gitlab.rb"
@@ -101,7 +92,8 @@ assert_status 1 "非數字不通過" http_status_ok abc
 # ══ 接縫 B：階段函式（PATH 放假指令；真實 docker／systemctl 動作不在此驗證）══════════
 
 # 佈置沙箱。假指令的行為由環境變數注入：
-#   NO_IMAGE=1 映像未載入；HAS_CONTAINER=1 已有名為 gitlab 的容器；FAIL_RUN=1 docker run 失敗；
+#   NO_IMAGE=1 映像未載入；HAS_CONTAINER=1 已有名為 gitlab 的容器；FAIL_RUN=1 docker compose up／run 失敗；
+#   NO_COMPOSE=1 docker compose version 失敗（未安裝 compose）；
 #   HEALTH_OUT=<輸出> docker inspect 的回傳（預設 "running healthy"）；RAKE_RC=<碼> gitlab-rake 的結束碼；
 #   CURL_CODE=<碼> curl 印出的 HTTP 狀態碼；SS_OUT=<文字> ss 的輸出；FAIL_CTL=1 gitlab-ctl 失敗。
 setup_sandbox() { # setup_sandbox <名稱>
@@ -117,8 +109,9 @@ setup_sandbox() { # setup_sandbox <名稱>
     export GITLAB_BACKUP_DIR="$SB/bk/data"
     export GITLAB_CONFIG_BACKUP_DIR="$SB/bk/etc"
     export GITLAB_OPT_DIR="$SB/opt"
+    export GLC_COMPOSE_DIR="$SB/compose"
     mkdir -p "$SB/opt"
-    unset NO_IMAGE HAS_CONTAINER FAIL_RUN HEALTH_OUT RAKE_RC CURL_CODE SS_OUT FAIL_CTL
+    unset NO_IMAGE NO_COMPOSE HAS_CONTAINER FAIL_RUN HEALTH_OUT RAKE_RC CURL_CODE SS_OUT FAIL_CTL
     export GLC_HEALTH_INTERVAL=0 GLC_HEALTH_MAX=2
     export OPS_FAKE_UID=0
     printf '%s\n' "external_url 'https://10.0.0.5'" \
@@ -129,7 +122,11 @@ setup_sandbox() { # setup_sandbox <名稱>
 case "$1" in
     image) [ "${NO_IMAGE:-}" = 1 ] && exit 1; exit 0 ;;
     ps) [ "${HAS_CONTAINER:-}" = 1 ] && echo gitlab; exit 0 ;;
-    run) [ "${FAIL_RUN:-}" = 1 ] && exit 1; exit 0 ;;
+    compose)
+        case "$*" in
+            *" version"*) [ "${NO_COMPOSE:-}" = 1 ] && exit 1; exit 0 ;;
+            *) [ "${FAIL_RUN:-}" = 1 ] && exit 1; exit 0 ;;
+        esac ;;
     inspect) echo "${HEALTH_OUT:-running healthy}"; exit 0 ;;
     exec) exit "${RAKE_RC:-0}" ;;
 esac'
@@ -174,6 +171,12 @@ assert_eq "1" "$r" "已有名為 gitlab 的容器：中止"
 setup_sandbox pre_nodocker
 ( have_cmd() { [ "$1" != docker ]; }; docker_preflight "$TAG" ) >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "1" "$r" "Docker 未安裝：中止"
+
+setup_sandbox pre_nocompose
+( export NO_COMPOSE=1; docker_preflight "$TAG" ) >"$SB/o.txt" 2>&1 && r=0 || r=$?
+assert_eq "1" "$r" "docker compose 不可用：中止"
+assert_contains "$(cat "$SB/o.txt")" "docker-compose-v2" "訊息點名缺少的套件"
+assert_contains "$(cat "$SB/o.txt")" "選單 3" "訊息指向重打 Docker 離線包"
 
 setup_sandbox pre_nodir
 rmdir "$SB/data/git-data/repositories"
@@ -264,12 +267,26 @@ setup_sandbox stop_ctlfail
 assert_eq "1" "$r" "gitlab-ctl stop 失敗：中止"
 assert_not_contains "$(cat "$STUB_LOG")" "systemctl" "gitlab-ctl 失敗後不繼續"
 
+# ── docker_write_compose：ADR 0003 ──
+setup_sandbox cf_ok
+ref=gitlab/gitlab-ce:18.10.3-ce.0
+( docker_write_compose "$ref" ) >"$SB/o.txt" 2>&1 && r=0 || r=$?
+assert_eq "0" "$r" "寫 compose 檔成功"
+assert_eq "$exp_yaml" "$(cat "$SB/compose/compose.yaml")" "目錄不存在時自動建立，內容等於 compose 檔全文"
+( docker_write_compose gitlab/gitlab-ce:18.11.13-ce.0 ) >/dev/null 2>&1
+assert_contains "$(cat "$SB/compose/compose.yaml")" "image: gitlab/gitlab-ce:18.11.13-ce.0" "重寫時整份覆寫成新 tag"
+assert_eq "compose.yaml" "$(ls -A "$SB/compose")" "不留暫存檔"
+setup_sandbox cf_bad
+( docker_write_compose "" ) >"$SB/o.txt" 2>&1 && r=0 || r=$?
+assert_eq "1" "$r" "映像參照為空：中止"
+assert_eq "" "$(ls -A "$SB/compose" 2>/dev/null)" "失敗時不留下 compose 檔"
+
 # ── docker_align_permissions：PR-DKR-14 ──
 setup_sandbox perm_ok
-ref=gitlab/gitlab-ce:18.10.3-ce.0
 ( docker_align_permissions "$ref" ) >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "0" "$r" "對齊權限成功"
-assert_eq "docker run --rm -v /etc/gitlab:/etc/gitlab -v /var/opt/gitlab:/var/opt/gitlab -v /var/log/gitlab:/var/log/gitlab $ref update-permissions" "$(cat "$STUB_LOG")" "暫時容器掛三個掛載目錄並執行 update-permissions"
+assert_eq "docker compose -f $SB/compose/compose.yaml run --rm gitlab update-permissions" "$(cat "$STUB_LOG")" "以 compose 暫時容器（同一組掛載目錄）執行 update-permissions"
+assert_contains "$(cat "$SB/compose/compose.yaml")" "image: $ref" "執行前已寫好該版本的 compose 檔"
 setup_sandbox perm_fail
 ( export FAIL_RUN=1; docker_align_permissions "$ref" ) >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "1" "$r" "update-permissions 失敗：中止"
@@ -280,11 +297,14 @@ assert_eq "" "$(grep -E '(^|[;&|(])[[:space:]]*(sudo[[:space:]]+)?chown([[:space
 setup_sandbox run_ok
 ( docker_start_container "$ref" ) >"$SB/o.txt" 2>&1 && r=0 || r=$?
 assert_eq "0" "$r" "啟動容器成功"
-assert_eq "docker run -d --name gitlab --restart always --shm-size 256m -p 80:80 -p 443:443 -p 2222:22 -v /etc/gitlab:/etc/gitlab -v /var/opt/gitlab:/var/opt/gitlab -v /var/log/gitlab:/var/log/gitlab $ref" "$(cat "$STUB_LOG")" "docker run 參數完全等於組裝結果"
+assert_eq "docker compose -f $SB/compose/compose.yaml up -d" "$(cat "$STUB_LOG")" "以 compose 檔啟動"
+assert_contains "$(cat "$SB/compose/compose.yaml")" "image: $ref" "啟動前已寫好該版本的 compose 檔"
 setup_sandbox run_fail
 ( export FAIL_RUN=1; docker_start_container "$ref" ) >"$SB/o.txt" 2>&1 && r=0 || r=$?
-assert_eq "1" "$r" "docker run 失敗：中止"
+assert_eq "1" "$r" "docker compose up 失敗：中止"
+assert_contains "$(cat "$SB/o.txt")" "compose.yaml" "失敗訊息點名 compose 檔"
 assert_not_contains "$(cat "$dkr")" "sshd_config" "docker.sh 不引用 sshd_config（宿主機 sshd 不被修改）"
+assert_status 1 "docker.sh 不再直接 docker run 啟動 GitLab 容器" grep -qE '^[^#]*docker run ' "$dkr"
 
 # ── docker_wait_healthy：PR-DKR-16 ──
 setup_sandbox hl_ok

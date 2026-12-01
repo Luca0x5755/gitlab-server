@@ -75,23 +75,34 @@ valid_docker_version_list() { docker_normalize_versions "$1" >/dev/null 2>&1; }
 
 # ── 遷移用純函式（ISSUE-004）─────────────────────────────────────────────────
 
-# 三個掛載目錄（GLOSSARY），宿主機與容器路徑相同；逐行輸出 `-v` 與 `src:dst`。
+# 三個掛載目錄（GLOSSARY），宿主機與容器路徑相同。
 GLC_MOUNT_DIRS="${GLC_MOUNT_DIRS:-/etc/gitlab /var/opt/gitlab /var/log/gitlab}"
-docker_mount_args() {
-    local d
-    for d in $GLC_MOUNT_DIRS; do printf '%s\n%s\n' "-v" "$d:$d"; done
-}
 
-# `docker run` 後面的整串參數，一行一個（值都不含空白）。容器名 gitlab、--restart always、
-# --shm-size 256m、發佈 80／443 與 Git SSH 埠 2222→22（宿主機 sshd 的 22 不動）。
-docker_run_args() { # docker_run_args <映像參照>
-    [ -n "${1:-}" ] || return 1
-    printf '%s\n' -d --name gitlab --restart always --shm-size 256m \
-        -p 80:80 -p 443:443 -p "$GLC_SSH_PORT:22"
-    docker_mount_args
-    printf '%s\n' "$1"
+# compose 檔全文（stdout，不寫檔；ADR 0003）。容器名 gitlab、restart always、shm 256m、
+# 發佈 80／443 與 Git SSH 埠 2222→22（宿主機 sshd 的 22 不動）。停止逾時沿用 GLC_STOP_TIMEOUT（預設 300 秒）：
+# 預設 10 秒可能在資料庫關閉前就強殺。埠加引號：YAML 1.1 會把 2222:22 讀成 60 進位數字。
+docker_compose_yaml() { # docker_compose_yaml <映像參照>
+    local ref="${1:-}" stop="${GLC_STOP_TIMEOUT:-300}" d
+    [ -n "$ref" ] || return 1
+    [[ $stop =~ ^[0-9]+$ ]] || return 1
+    cat <<YAML
+# 由 docker.sh 產生，遷移與每一站升級都會整份重寫；手改會被覆寫。
+name: gitlab
+services:
+  gitlab:
+    image: $ref
+    container_name: gitlab
+    restart: always
+    shm_size: 256m
+    stop_grace_period: ${stop}s
+    ports:
+      - "80:80"
+      - "443:443"
+      - "$GLC_SSH_PORT:22"
+    volumes:
+YAML
+    for d in $GLC_MOUNT_DIRS; do echo "      - $d:$d"; done
 }
-
 
 # 遷移時移除的外部 Nginx 管理區塊（名稱與 nginx.sh 的 NGX_EXT_BLOCK 相同）與新增的 Git SSH 埠區塊。
 GLC_NGX_BLOCK="nginx_external"
@@ -148,12 +159,14 @@ docker_deb_version() { dpkg-query -W -f='${Version}\n' gitlab-ce; }
 # 資料目錄（含 git-data/repositories）；GLC_DATA_DIR 供測試覆寫。
 glc_data_dir() { echo "${GLC_DATA_DIR:-/var/opt/gitlab}"; }
 
-# PR-DKR-10 前置檢查：deb 版本等於要啟動的映像 tag、Docker 已安裝、映像已載入。
+# PR-DKR-10 前置檢查：deb 版本等於要啟動的映像 tag、Docker 與 docker compose 已安裝、映像已載入。
 # 另擋兩個會讓容器起不來的狀況：已有名為 gitlab 的容器、git-data/repositories 不是真目錄。
 docker_preflight() { # docker_preflight <tag>
     local tag="$1" ref deb repos
     ref="$(docker_image_ref "$tag")" || die "前置檢查失敗：映像 tag 不合法：$tag"
     have_cmd docker || die "前置檢查失敗：Docker 未安裝。請先執行選單 4 安裝 Docker。"
+    docker compose version >/dev/null 2>&1 \
+        || die "前置檢查失敗：docker compose 不可用（缺 docker-compose-v2）。請在【有網路的電腦】重跑選單 3 打包 Docker 離線包，再於本機執行選單 4。"
     deb="$(docker_deb_version)" || die "前置檢查失敗：讀不到 deb 安裝的 gitlab-ce 版本。這個動作只適用 deb 安裝的 GitLab。"
     docker_version_matches "$deb" "$tag" \
         || die "前置檢查失敗：deb 版本（$deb）與要啟動的映像 tag（$tag）不同。版本必須一致才能沿用掛載目錄。"
@@ -254,22 +267,40 @@ docker_stop_deb() {
     echo "✓ deb 版已停止，80、443、2222 空閒。"
 }
 
-# PR-DKR-14：以暫時容器掛三個掛載目錄跑 update-permissions，對齊 UID。不手動 chown。
+# compose 檔路徑（GLOSSARY）；目錄由 GLC_COMPOSE_DIR 覆寫，預設 /srv/gitlab。
+docker_compose_file() { echo "${GLC_COMPOSE_DIR:-/srv/gitlab}/compose.yaml"; }
+
+# 以 <映像參照> 整份重寫 compose 檔：同目錄暫存檔寫好再 mv，中途失敗不留半份檔案。
+docker_write_compose() { # docker_write_compose <映像參照>
+    local file dir content tmp
+    file="$(docker_compose_file)"
+    dir="${file%/*}"
+    content="$(docker_compose_yaml "$1")" || die "無法產生 compose 檔（映像參照或 GLC_STOP_TIMEOUT 不合法）。"
+    mkdir -p "$dir" || die "無法建立 compose 檔目錄：$dir"
+    tmp="$(mktemp "$dir/.compose.yaml.XXXXXX")" || die "無法在 $dir 建立暫存檔。"
+    # 中斷（Ctrl-C）時可能留下 .compose.yaml.* 暫存檔：不影響下次寫入，不另設 trap。
+    if ! printf '%s\n' "$content" >"$tmp" || ! chmod 644 "$tmp" || ! mv -f "$tmp" "$file"; then
+        rm -f "$tmp"
+        die "寫入 compose 檔失敗：$file"
+    fi
+}
+
+# PR-DKR-14：寫好該版本的 compose 檔，以 compose 暫時容器（同一組掛載目錄）跑 update-permissions，對齊 UID。不手動 chown。
 docker_align_permissions() { # docker_align_permissions <映像參照>
-    local args=()
     echo "══ 對齊權限 ══"
-    mapfile -t args < <(docker_mount_args)
-    docker run --rm "${args[@]}" "$1" update-permissions \
+    docker_write_compose "$1"
+    docker compose -f "$(docker_compose_file)" run --rm gitlab update-permissions \
         || die "對齊權限失敗（update-permissions）。請勿手動 chown 成 root:root；見 docker logs 或說明。"
     echo "✓ 權限已對齊。"
 }
 
-# PR-DKR-15：以純函式組裝的參數啟動 GitLab 容器。
+# PR-DKR-15：寫好該版本的 compose 檔再 up -d；容器已存在而映像不同時由 compose 停止並重建。
 docker_start_container() { # docker_start_container <映像參照>
-    local args=()
+    local file
     echo "══ 啟動 GitLab 容器 ══"
-    mapfile -t args < <(docker_run_args "$1")
-    docker run "${args[@]}" || die "啟動容器失敗（docker run）。"
+    docker_write_compose "$1"
+    file="$(docker_compose_file)"
+    docker compose -f "$file" up -d || die "啟動容器失敗（docker compose -f $file up -d）。"
     echo "✓ 已啟動容器 gitlab。"
 }
 
@@ -421,16 +452,13 @@ docker_upgrade_wait_migrations() {
     return 1
 }
 
-# 升一站（PR-DKR-21／22／24）：備份 → 停止並移除舊容器（不動掛載目錄）→ 以新 tag 與同一組參數重建
-# → 等健康 → 等背景遷移歸零。任一步失敗即 die。備份失敗時舊容器完全沒動。
+# 升一站（PR-DKR-21／22／24）：備份 → 以新 tag 重寫 compose 檔並 up -d（compose 依 stop_grace_period
+# 停掉舊容器再重建，掛載目錄不動）→ 等健康 → 等背景遷移歸零。任一步失敗即 die。備份失敗時舊容器與 compose 檔都沒動。
 docker_upgrade_station() { # docker_upgrade_station <站 tag>
     local tag="$1" ref
     ref="$(docker_image_ref "$tag")" || die "站版本不合法：$tag"
     echo "══ 升級到 $tag ══"
     docker_run_backup || die "升級前備份失敗（結束碼 $?），已中止，容器 gitlab 未被更動。請先排除備份問題。"
-    # 停止逾時預設 300 秒（GLC_STOP_TIMEOUT 可調）：預設 10 秒可能在資料庫關閉前就強殺。
-    docker stop -t "${GLC_STOP_TIMEOUT:-300}" gitlab || die "停止容器 gitlab 失敗。"
-    docker rm gitlab || die "移除舊容器 gitlab 失敗（掛載目錄未動）。"
     docker_start_container "$ref"
     docker_wait_healthy
     docker_upgrade_wait_migrations || die "背景遷移未歸零，已停止在 $tag。"
@@ -484,8 +512,8 @@ docker_load_bundle() {
     echo "✓ 已載入 GitLab 映像包。"
 }
 
-# 【有網路的電腦】打 Docker 離線包：docker.io 與其全部相依的 .deb（解析與下載是與 runner.sh 共用的
-# docker_download_debs）。檔名預設 docker-offline.tar.gz，與 runner.sh 的 runner-offline.tar.gz 分開，不互相覆蓋。
+# 【有網路的電腦】打 Docker 離線包：docker.io、docker-compose-v2（GitLab 容器由 compose 檔管理，ADR 0003）
+# 與其全部相依的 .deb（解析與下載是與 runner.sh 共用的 docker_download_debs；runner.sh 不帶 compose）。檔名預設 docker-offline.tar.gz，與 runner.sh 的 runner-offline.tar.gz 分開，不互相覆蓋。
 docker_build_offline() {
     local tarball stage rc=0
     require_machine online
@@ -494,7 +522,7 @@ docker_build_offline() {
         || die "離線包路徑不合法。"
     stage="$(mktemp -d "${TMPDIR:-/tmp}/docker-offline.XXXXXX")" || die "建立暫存目錄失敗。"
     # 在 `|| rc=$?` 內 set -e 會失效，所以每步都明確檢查。
-    if docker_download_debs "$stage" && pack_offline "$stage" "$tarball"; then
+    if docker_download_debs "$stage" docker-compose-v2 && pack_offline "$stage" "$tarball"; then
         echo "✓ 已產生 Docker 離線包：$tarball（請以 scp 傳到【GitLab 伺服器】）"
     else
         rc=1
@@ -685,7 +713,7 @@ show_help() {
 
 整體順序（選單項目）：
   1（【有網路的電腦】）打包 GitLab 映像包，內含升級路徑上每一站的映像。
-  3（【有網路的電腦】）打包 Docker 離線包。
+  3（【有網路的電腦】）打包 Docker 離線包（docker.io 與 docker-compose-v2）。
   scp 把兩個包傳到【GitLab 伺服器】。
   4 安裝 Docker；2 載入 GitLab 映像包。
   5 遷移：備份並確認已複製到機外 → 改 gitlab.rb（移除外部 Nginx 管理區塊、設定 Git SSH 埠）→
@@ -702,8 +730,15 @@ show_help() {
   進入 18.11 前會警告並顯示資料磁碟剩餘空間；該站啟動時間隨資料庫大小增加。
 
 逐站升級（選單 7）：
-  每一站：備份 → docker stop → docker rm（掛載目錄不動）→ 以新版映像重建容器 → 等 healthy →
-  等背景遷移歸零。中斷後重跑選單 7：以目前容器版本為準，先確認背景遷移歸零再升下一站。
+  每一站：備份 → 以新版映像重寫 compose 檔 → docker compose up -d（compose 停掉舊容器、以新版重建，
+  掛載目錄不動）→ 等 healthy → 等背景遷移歸零。中斷後重跑選單 7：以目前容器版本為準，
+  先確認背景遷移歸零再升下一站。
+
+compose 檔：
+  GitLab 容器由 /srv/gitlab/compose.yaml 啟動（目錄可用環境變數 GLC_COMPOSE_DIR 改）。檔內寫明映像版本、
+  容器名 gitlab、80／443／2222 埠、三個掛載目錄與停止逾時（stop_grace_period，預設 300 秒，GLC_STOP_TIMEOUT 可調）。
+  遷移與每一站升級都由腳本整份重寫，手改會被覆寫；要長期改參數請改 docker.sh。
+  目前版本以執行中的容器為準（docker inspect gitlab），不以 compose 檔為準。
 
 Git SSH 埠：
   GitLab 容器把 Git SSH 埠發佈在 2222（遷移時寫入 gitlab.rb），clone 要寫成
@@ -725,9 +760,10 @@ TXT
 show_troubleshooting() {
     cat <<'TXT'
 【常見問題排查】（以下尚未在實機試跑，指令請依實際輸出判斷）
+  下列 compose 檔路徑以預設 /srv/gitlab/compose.yaml 為例；改過 GLC_COMPOSE_DIR 請自行替換。
   權限錯誤（容器日誌出現 Permission denied、檔案擁有者不對）：
-    1. 以暫時容器重新對齊 UID（掛三個掛載目錄）：
-       docker run --rm -v /etc/gitlab:/etc/gitlab -v /var/opt/gitlab:/var/opt/gitlab          -v /var/log/gitlab:/var/log/gitlab gitlab/gitlab-ce:<目前版本>-ce.0 update-permissions
+    1. 以 compose 暫時容器重新對齊 UID（掛載目錄沿用 compose 檔）：
+       docker compose -f /srv/gitlab/compose.yaml run --rm gitlab update-permissions
     2. 再 docker restart gitlab。
     不要手動 chown 成 root:root。
   容器起不來或一直重啟：
@@ -741,9 +777,10 @@ show_troubleshooting() {
   PostgreSQL 起不來、日誌出現 database locale is incompatible with operating system：
     deb 時代的資料庫用了容器沒有的 LC_COLLATE（例如 zh_TW.UTF-8）。伺服器無網路，無法在容器內補裝；
     請在【有網路的電腦】重新執行選單 1（會把 locale 烤進同 tag 映像），scp 到伺服器後執行選單 2，
-    再 docker rm -f gitlab 並重新啟動容器（資料在掛載目錄，不會遺失）。不要為了啟動而改資料庫 collation。
+    再 docker compose -f /srv/gitlab/compose.yaml up -d --force-recreate 重建容器（資料在掛載目錄，不會遺失）。不要為了啟動而改資料庫 collation。
     其他 locale 可用環境變數 GLC_DB_LOCALE 指定（預設 zh_TW.UTF-8）。
-  前置檢查失敗：照訊息處理。deb 版本與映像版本必須相同；映像未載入先執行選單 2；已有名為 gitlab 的容器不會被覆蓋。
+  前置檢查失敗：照訊息處理。deb 版本與映像版本必須相同；映像未載入先執行選單 2；已有名為 gitlab 的容器不會被覆蓋；
+    docker compose 不可用表示離線包缺 docker-compose-v2，請重打選單 3 再執行選單 4。
   背景遷移一直不是 0（逾時）：
     - docker exec gitlab gitlab-ctl status sidekiq，並看 docker exec gitlab gitlab-ctl tail sidekiq
       （宿主機檔案在 /var/log/gitlab/sidekiq/current）。

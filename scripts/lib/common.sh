@@ -607,14 +607,16 @@ parse_dep_pkgs() {
 # ── Docker 離線安裝（docker.sh、runner.sh 共用；PR-DKR-04）─────────────────────
 # 呼叫端常在 `|| rc=$?` 內使用，set -e 會失效，所以每個會失敗的步驟都明確檢查，不依賴 set -e。
 
-# 在 <stage> 下載 docker.io 與其全部相依的 .deb。解析失敗、解析不到任何套件、下載失敗皆回非 0。
-docker_download_debs() { # docker_download_debs <stage>
+# 在 <stage> 下載 docker.io（與呼叫端指定的額外套件）及其全部相依的 .deb。
+# 解析失敗、解析不到任何套件、下載失敗皆回非 0。
+docker_download_debs() { # docker_download_debs <stage> [額外套件…]
     local stage="$1" deps pkgs=()
-    echo "── 下載 docker.io 與其相依套件 ──"
+    shift
+    echo "── 下載 docker.io${*:+ $*} 與其相依套件 ──"
     # 先收進變數再解析：行程替換會吞掉 apt-cache 的結束碼。
     deps="$(apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts \
-        --no-breaks --no-replaces --no-enhances docker.io)" \
-        || { echo "✗ 解析 docker.io 的相依失敗。" >&2; return 1; }
+        --no-breaks --no-replaces --no-enhances docker.io "$@")" \
+        || { echo "✗ 解析 docker.io${*:+ $*} 的相依失敗。" >&2; return 1; }
     mapfile -t pkgs < <(parse_dep_pkgs <<<"$deps")
     [ "${#pkgs[@]}" -gt 0 ] || { echo "✗ 解析不到任何相依套件。" >&2; return 1; }
     (cd "$stage" && apt-get download "${pkgs[@]}") || { echo "✗ apt-get download 失敗。" >&2; return 1; }
