@@ -24,7 +24,8 @@ gitlab-server/
 
 | 腳本 | 說明 |
 | --- | --- |
-| [docker.sh](scripts/docker.sh) | GitLab 容器（Docker）：打包與載入 GitLab 映像包、Docker 離線包、deb 遷移到容器（沿用資料）、purge 舊 deb、逐站升級；選單含說明與排查（遷移、purge、升級尚未在實機試跑） |
+| [docker.sh](scripts/docker.sh) | Docker：打包 Docker 離線包（docker.io＋docker-compose-v2）、在伺服器安裝並啟用 Docker；GitLab 容器的前置步驟 |
+| [gitlab-container.sh](scripts/gitlab-container.sh) | GitLab 容器：打包與載入 GitLab 映像包、deb 遷移到容器（沿用資料）、purge 舊 deb、逐站升級；選單含說明與排查（遷移、purge、升級尚未在實機試跑） |
 | [install.sh](scripts/install.sh) | 僅適用 deb 安裝。離線安裝：加入套件來源、下載 `.deb`、`scp` 傳送、`dpkg -i` 安裝、`external_url`、初始密碼、HTTPS、LDAP（AD） |
 | [backup.sh](scripts/backup.sh) | 備份選單：立即備份、列出、保留期限、crontab、複製設定備份、還原與還原後驗證 |
 | [backup_auto.sh](scripts/backup_auto.sh) | 自動備份（資料備份＋設定備份），供 cron、升級前、選單共用 |

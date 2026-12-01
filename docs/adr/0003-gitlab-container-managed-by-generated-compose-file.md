@@ -6,11 +6,11 @@ Status: Proposed
 
 GitLab 容器不再由 `docker.sh` 直接 `docker run` 啟動，改由 **compose 檔** `/srv/gitlab/compose.yaml`（`GLC_COMPOSE_DIR` 可改）描述與啟動：
 
-1. compose 檔是腳本的管理檔：遷移（選單 5）與逐站升級的每一站都整份重新產生，`image:` 寫死 `gitlab/gitlab-ce:<tag>`，檔頭註明手改會被覆寫。檔內 `name: gitlab` 固定專案名、`container_name: gitlab` 保留容器名。
+1. compose 檔是腳本的管理檔：遷移（`gitlab-container.sh` 選單 3）與逐站升級的每一站都整份重新產生，`image:` 寫死 `gitlab/gitlab-ce:<tag>`，檔頭註明手改會被覆寫。檔內 `name: gitlab` 固定專案名、`container_name: gitlab` 保留容器名。
 2. 會重建容器的動作走 compose：啟動與每一站升級用 `docker compose up -d`（停止逾時寫成 `stop_grace_period: 300s`），對齊權限用 `docker compose run --rm gitlab update-permissions`。對既有容器的操作（`exec`、`inspect`、`update`、`start`）照舊用 `docker`。
 3. 目前版本以 `docker inspect gitlab` 為準，compose 檔只描述下一次要起的樣子；中斷後重跑以容器為準再重生檔案。
 4. 等健康沿用 `docker_wait_healthy` 輪詢，不用 `docker compose up --wait`。
-5. `docker-compose-v2` 只打進 `docker.sh` 的 Docker 離線包（`docker_download_debs` 可帶額外套件），Runner 離線包不含；選單 5 前置檢查要求 `docker compose version` 可用。
+5. `docker-compose-v2` 只打進 `docker.sh` 的 Docker 離線包（`docker_download_debs` 可帶額外套件），Runner 離線包不含；`gitlab-container.sh` 遷移（選單 3）的前置檢查要求 `docker compose version` 可用。
 
 ## 為什麼
 

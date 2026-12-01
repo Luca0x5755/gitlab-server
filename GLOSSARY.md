@@ -36,7 +36,7 @@ _Avoid_: 自訂 Nginx、獨立 Nginx
 _Avoid_: 內網機、離線機（兩者都沒說清楚是哪一台）
 
 **選單腳本**:
-`scripts/` 下以 `menu_loop`／`show_menu`／`dispatch` 組成、只有互動選單、不收參數的 bash 腳本（`install.sh`、`backup.sh`、`upgrade.sh`、`nginx.sh`、`network.sh`）。
+`scripts/` 下以 `menu_loop`／`show_menu`／`dispatch` 組成、只有互動選單、不收參數的 bash 腳本（`install.sh`、`backup.sh`、`upgrade.sh`、`nginx.sh`、`network.sh`、`runner.sh`、`docker.sh`、`gitlab-container.sh`）。
 _Avoid_: wizard、精靈（本專案不用線性 stage 風格）
 
 **管理區塊**:
@@ -64,7 +64,7 @@ _Avoid_: 映像檔（單指一個 image，而映像包是一整批）
 _Avoid_: Docker 版本（會被讀成 Docker Engine 的版本）、GitLab 映像（那是映像，不是正在跑的容器）
 
 **compose 檔**:
-`docker.sh` 產生的 `/srv/gitlab/compose.yaml`，描述 GitLab 容器的映像版本、掛載目錄、埠與重啟政策，以 `docker compose`（v2 外掛）啟動。遷移與每一站升級都整份重生，手改會被覆寫。目前版本以執行中的容器為準，不以此檔為準。
+`gitlab-container.sh` 產生的 `/srv/gitlab/compose.yaml`，描述 GitLab 容器的映像版本、掛載目錄、埠與重啟政策，以 `docker compose`（v2 外掛）啟動。遷移與每一站升級都整份重生，手改會被覆寫。目前版本以執行中的容器為準，不以此檔為準。
 _Avoid_: docker-compose.yml（會被讀成舊版 v1 的 `docker-compose`）、compose 設定（易與 `gitlab.rb` 混淆）
 
 **掛載目錄**:
