@@ -15,7 +15,7 @@ GitLab 容器不再由 `docker.sh` 直接 `docker run` 啟動，改由 **compose
 ## 為什麼
 
 - 啟動參數落成伺服器上看得到的一份檔案，管理員不讀腳本也能知道容器怎麼跑，必要時可手動 `docker compose up -d`。
-- 掛載目錄、埠、重啟政策只在 compose 檔定義一次，啟動、升級、對齊權限三處共用，不再由 `docker_run_args`／`docker_mount_args` 各自組裝。
+- 掛載目錄、埠、重啟政策只在 compose 檔定義一次，啟動、升級、對齊權限三處共用，不再由腳本各處自行組裝。
 
 ## 否決的做法
 
@@ -27,6 +27,5 @@ GitLab 容器不再由 `docker.sh` 直接 `docker run` 啟動，改由 **compose
 ## 後果
 
 - 伺服器多一個離線相依 `docker-compose-v2`（Ubuntu universe）。
-- `docker_run_args`、`docker_mount_args` 與其測試換成產生 compose 檔的純函式；假 `docker` 需支援 `compose` 子命令。
 - 手改 compose 檔會在下次遷移或升級時被覆寫；要長期改參數須改腳本。
 - 假設伺服器尚未以 `docker run` 遷移，不提供接管既有容器的路徑。
